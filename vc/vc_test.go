@@ -119,6 +119,25 @@ func TestParseVerifiableCredential(t *testing.T) {
 		assert.Nil(t, credential.ExpirationDate)
 		assert.Empty(t, credential.IssuanceDate)
 	})
+	t.Run("JWT with `sub` claim and a null credentialSubject", func(t *testing.T) {
+		token := jwt.New()
+		require.NoError(t, token.Set(jwt.SubjectKey, "did:example:123"))
+		require.NoError(t, token.Set("vc", map[string]interface{}{
+			"credentialSubject": []interface{}{nil, map[string]interface{}{"name": "Alice"}},
+		}))
+		keyPair, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		tokenBytes, err := jwt.Sign(token, jwt.WithKey(jwa.ES256(), keyPair))
+		require.NoError(t, err)
+
+		credential, err := ParseVerifiableCredential(string(tokenBytes))
+
+		require.NoError(t, err)
+		require.Len(t, credential.CredentialSubject, 2)
+		assert.Nil(t, credential.CredentialSubject[0])
+		assert.Equal(t, "did:example:123", credential.CredentialSubject[1]["id"])
+		_, err = credential.SubjectDID()
+		assert.Error(t, err)
+	})
 }
 
 func TestVerifiableCredential_UnmarshalCredentialSubject(t *testing.T) {

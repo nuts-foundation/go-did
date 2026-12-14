@@ -96,6 +96,10 @@ func parseJWTCredential(raw string) (*VerifiableCredential, error) {
 	// parse sub
 	if sub, ok := token.Subject(); ok && sub != "" {
 		for _, credentialSubject := range result.CredentialSubject {
+			if credentialSubject == nil {
+				// a null credentialSubject has no id to set
+				continue
+			}
 			credentialSubject["id"] = sub
 		}
 	}
