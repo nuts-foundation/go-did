@@ -149,6 +149,9 @@ func (v verificationMethodRelationshipValidator) Validate(document Document) err
 }
 
 func validateVM(vm *VerificationMethod) bool {
+	if vm == nil {
+		return false
+	}
 	if vm.ID.Empty() {
 		return false
 	}

@@ -421,6 +421,11 @@ func TestParseDocument(t *testing.T) {
 			require.NotNil(t, document)
 		})
 	})
+	t.Run("empty relative relationship reference", func(t *testing.T) {
+		document, err := ParseDocument(`{"@context":["https://www.w3.org/ns/did/v1"],"id":"did:example:123","authentication":["#"]}`)
+		assert.EqualError(t, err, "could not parse verificationRelation key relation DID: empty key ID")
+		assert.Nil(t, document)
+	})
 	t.Run("verification method relationship resolving", func(t *testing.T) {
 		type testCase struct {
 			name                 string
@@ -580,6 +585,18 @@ func TestVerificationRelationship_UnmarshalJSON(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, "#key-1", actual.ID.String())
 	})
+	t.Run("error - empty relative reference", func(t *testing.T) {
+		actual := VerificationRelationship{}
+		err := json.Unmarshal([]byte(`"#"`), &actual)
+		assert.EqualError(t, err, "could not parse verificationRelation key relation DID: empty key ID")
+	})
+}
+
+func TestVerificationRelationship_MarshalJSON(t *testing.T) {
+	t.Run("error - neither reference nor verification method", func(t *testing.T) {
+		_, err := json.Marshal(VerificationRelationship{})
+		assert.ErrorContains(t, err, "verification relationship has no reference or verification method")
+	})
 }
 
 func TestNewVerificationMethod(t *testing.T) {
@@ -595,6 +612,19 @@ func TestNewVerificationMethod(t *testing.T) {
 		actualKey, err := vm.PublicKey()
 		require.NoError(t, err)
 		assert.Equal(t, expectedKey, actualKey)
+	})
+}
+
+func TestVerificationMethod_PublicKey(t *testing.T) {
+	t.Run("JsonWebKey2020 without publicKeyJwk", func(t *testing.T) {
+		vm := VerificationMethod{
+			ID:         MustParseDIDURL("did:example:123#key-1"),
+			Type:       ssi.JsonWebKey2020,
+			Controller: MustParseDID("did:example:123"),
+		}
+		key, err := vm.PublicKey()
+		assert.EqualError(t, err, "missing publicKeyJwk")
+		assert.Nil(t, key)
 	})
 }
 

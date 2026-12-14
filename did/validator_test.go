@@ -58,6 +58,11 @@ func TestW3CSpecValidator(t *testing.T) {
 			input.VerificationMethod[0].ID = DIDURL{Fragment: "key-1"}
 			require.NoError(t, W3CSpecValidator{}.Validate(input))
 		})
+		t.Run("relationship without verification method", func(t *testing.T) {
+			input := document()
+			input.Authentication = append(input.Authentication, VerificationRelationship{})
+			assertIsError(t, ErrInvalidAuthentication, W3CSpecValidator{}.Validate(input))
+		})
 	})
 	t.Run("authentication", func(t *testing.T) {
 		t.Run("invalid ID", func(t *testing.T) {
