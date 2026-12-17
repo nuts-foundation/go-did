@@ -49,7 +49,8 @@ func WithValidAt(t time.Time, skew time.Duration) ValidationOption {
 //     expirationDate (dates are compared at second precision). Parsing a JWT credential replaces these properties
 //     with the claims, so this conflict can only be detected here.
 //   - the credential is valid at the current time, or the time given with WithValidAt: its issuanceDate and
-//     expirationDate, and the 'created' and 'expires' dates of its proofs (proofs are not verified).
+//     expirationDate, and the 'created' and 'expires' dates of its embedded proofs (the 'proof' property, e.g.
+//     Data Integrity / Linked Data proofs). Proofs are not verified.
 //
 // Properties and claims that are null are treated as absent.
 func (vc VerifiableCredential) Validate(opts ...ValidationOption) error {
@@ -98,7 +99,7 @@ func (vc VerifiableCredential) validate(options validationOptions) error {
 	return validateProofDates(proofs, options)
 }
 
-// validateProofDates checks that the proofs were created before, and don't expire before, the validation time.
+// validateProofDates checks that the embedded proofs were created before, and don't expire before, the validation time.
 // Proofs without these dates pass.
 func validateProofDates(proofs []Proof, options validationOptions) error {
 	for _, proof := range proofs {
@@ -198,7 +199,8 @@ func validateDateClaim(claim string, claimValue time.Time, name string, inner ma
 //   - for JWT presentations, the JWT claims don't conflict with the properties of the 'vp' claim:
 //     'iss' with holder and 'jti' with id,
 //   - the presentation is valid at the current time, or the time given with WithValidAt: the 'nbf' and 'exp' claims of
-//     a JWT presentation, and the 'created' and 'expires' dates of its proofs (proofs are not verified),
+//     a JWT presentation, and the 'created' and 'expires' dates of its embedded proofs (the 'proof' property, e.g.
+//     Data Integrity / Linked Data proofs). Proofs are not verified.
 //   - each credential is valid according to VerifiableCredential.Validate, with the same options.
 //
 // Properties and claims that are null are treated as absent.
