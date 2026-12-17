@@ -1,6 +1,7 @@
 package did
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"testing"
 )
@@ -16,6 +17,11 @@ func FuzzParseDocument(f *testing.F) {
 		// JsonWebKey2020 verification method without publicKeyJwk
 		`{"AssertionMethod":[{"tYpe":"JsonWebKey2020"}]}`,
 		`{"@context":["https://www.w3.org/ns/did/v1"],"id":"did:example:123","verificationMethod":[{"id":"did:example:123#0","type":"JsonWebKey2020","controller":"did:example:123"}],"assertionMethod":["#0"]}`,
+		// null verification method
+		`{"id":"did:example:123","verificationMethod":[null],"authentication":["#a"]}`,
+		`{"id":"did:example:123","verificationMethod":[null]}`,
+		// Ed25519 key with the wrong length
+		`{"id":"did:example:123","verificationMethod":[{"id":"did:example:123#0","type":"Ed25519VerificationKey2018","controller":"did:example:123","publicKeyBase58":"2"}]}`,
 	}
 	for _, seed := range seeds {
 		f.Add(seed)
@@ -35,8 +41,12 @@ func FuzzParseDocument(f *testing.F) {
 			}
 		}
 		for _, method := range methods {
+			_ = document.VerificationMethod.FindByID(method.ID)
 			_, _ = method.JWK()
-			_, _ = method.PublicKey()
+			publicKey, err := method.PublicKey()
+			if key, ok := publicKey.(ed25519.PublicKey); ok && err == nil {
+				_ = ed25519.Verify(key, []byte("message"), make([]byte, ed25519.SignatureSize))
+			}
 		}
 	})
 }

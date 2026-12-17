@@ -421,6 +421,16 @@ func TestParseDocument(t *testing.T) {
 			require.NotNil(t, document)
 		})
 	})
+	t.Run("null verification method", func(t *testing.T) {
+		for _, input := range []string{
+			`{"id":"did:example:123","verificationMethod":[null],"authentication":["#a"]}`,
+			`{"id":"did:example:123","verificationMethod":[null]}`,
+		} {
+			document, err := ParseDocument(input)
+			assert.EqualError(t, err, "verificationMethod must not contain null")
+			assert.Nil(t, document)
+		}
+	})
 	t.Run("empty relative relationship reference", func(t *testing.T) {
 		document, err := ParseDocument(`{"@context":["https://www.w3.org/ns/did/v1"],"id":"did:example:123","authentication":["#"]}`)
 		assert.EqualError(t, err, "could not parse verificationRelation key relation DID: empty key ID")
@@ -625,6 +635,16 @@ func TestVerificationMethod_PublicKey(t *testing.T) {
 		key, err := vm.PublicKey()
 		assert.EqualError(t, err, "missing publicKeyJwk")
 		assert.Nil(t, key)
+	})
+	t.Run("Ed25519 key with the wrong length", func(t *testing.T) {
+		for _, vm := range []VerificationMethod{
+			{Type: ssi.ED25519VerificationKey2018, PublicKeyBase58: "2"},
+			{Type: ssi.ED25519VerificationKey2020, PublicKeyMultibase: "z2"},
+		} {
+			key, err := vm.PublicKey()
+			assert.EqualError(t, err, "invalid Ed25519 public key length: 1")
+			assert.Nil(t, key)
+		}
 	})
 }
 

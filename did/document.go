@@ -30,6 +30,11 @@ func ParseDocument(raw string) (*Document, error) {
 		return nil, err
 	}
 	d := Document(doc)
+	for _, method := range d.VerificationMethod {
+		if method == nil {
+			return nil, errors.New("verificationMethod must not contain null")
+		}
+	}
 
 	const errMsg = "unable to resolve all '%s' references: %w"
 	if err = resolveVerificationRelationships(doc.ID, d.Authentication, d.VerificationMethod); err != nil {
@@ -382,7 +387,10 @@ func (v VerificationMethod) PublicKey() (crypto.PublicKey, error) {
 		} else {
 			return nil, errors.New("expected either publicKeyMultibase or publicKeyBase58 to be set")
 		}
-		return ed25519.PublicKey(keyBytes), err
+		if len(keyBytes) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("invalid Ed25519 public key length: %d", len(keyBytes))
+		}
+		return ed25519.PublicKey(keyBytes), nil
 	case ssi.ECDSASECP256K1VerificationKey2019:
 		if v.PublicKeyJwk == nil {
 			return nil, errors.New("missing publicKeyJwk")
