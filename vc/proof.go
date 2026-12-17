@@ -20,6 +20,8 @@ type Proof struct {
 	VerificationMethod ssi.URI `json:"verificationMethod"`
 	// Created notes when the proof was created using a iso8601 string
 	Created time.Time `json:"created"`
+	// Expires notes when the proof expires using a iso8601 string. It is optional
+	Expires *time.Time `json:"expires,omitempty"`
 	// Domain specifies the restricted domain of the proof
 	Domain *string `json:"domain,omitempty"`
 }

@@ -18,14 +18,23 @@ var ErrInvalidPresentation = errors.New("invalid presentation")
 type ValidationOption func(options *validationOptions)
 
 type validationOptions struct {
-	validAt *time.Time
+	validAt time.Time
 	skew    time.Duration
 }
 
-// WithValidAt makes validation check that credentials are valid at the given time (see VerifiableCredential.ValidAt).
+func newValidationOptions(opts []ValidationOption) validationOptions {
+	options := validationOptions{validAt: time.Now()}
+	for _, opt := range opts {
+		opt(&options)
+	}
+	return options
+}
+
+// WithValidAt sets the time at which the credential or presentation must be valid, and the allowed clock skew.
+// Without this option, validation uses the current time and no clock skew.
 func WithValidAt(t time.Time, skew time.Duration) ValidationOption {
 	return func(options *validationOptions) {
-		options.validAt = &t
+		options.validAt = t
 		options.skew = skew
 	}
 }
@@ -39,13 +48,12 @@ func WithValidAt(t time.Time, skew time.Duration) ValidationOption {
 //     'sub' with credentialSubject.id, 'iss' with issuer, 'jti' with id, 'nbf' with issuanceDate and 'exp' with
 //     expirationDate (dates are compared at second precision). Parsing a JWT credential replaces these properties
 //     with the claims, so this conflict can only be detected here.
-//   - if WithValidAt is given, the credential is valid at that time.
+//   - the credential is valid at the current time, or the time given with WithValidAt: its issuanceDate and
+//     expirationDate, and the 'created' and 'expires' dates of its proofs (proofs are not verified).
+//
+// Properties and claims that are null are treated as absent.
 func (vc VerifiableCredential) Validate(opts ...ValidationOption) error {
-	options := validationOptions{}
-	for _, opt := range opts {
-		opt(&options)
-	}
-	if err := vc.validate(options); err != nil {
+	if err := vc.validate(newValidationOptions(opts)); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidCredential, err)
 	}
 	return nil
@@ -80,10 +88,34 @@ func (vc VerifiableCredential) validate(options validationOptions) error {
 			return err
 		}
 	}
-	if options.validAt != nil && !vc.ValidAt(*options.validAt, options.skew) {
+	if !vc.ValidAt(options.validAt, options.skew) {
 		return errors.New("not valid at the given time")
 	}
+	proofs, err := vc.Proofs()
+	if err != nil {
+		return fmt.Errorf("invalid proof: %w", err)
+	}
+	return validateProofDates(proofs, options)
+}
+
+// validateProofDates checks that the proofs were created before, and don't expire before, the validation time.
+// Proofs without these dates pass.
+func validateProofDates(proofs []Proof, options validationOptions) error {
+	for _, proof := range proofs {
+		if !proof.Created.IsZero() && options.validAt.Add(options.skew).Before(proof.Created) {
+			return errors.New("proof is created after the given time")
+		}
+		if proof.Expires != nil && options.validAt.Add(-options.skew).After(*proof.Expires) {
+			return errors.New("proof is expired at the given time")
+		}
+	}
 	return nil
+}
+
+// property returns the value of the given property of the inner 'vc' or 'vp' object. A null value is treated as absent.
+func property(inner map[string]any, name string) (any, bool) {
+	value, present := inner[name]
+	return value, present && value != nil
 }
 
 // validateCredentialClaims checks that the registered JWT claims don't conflict with the properties in the 'vc' claim.
@@ -99,13 +131,13 @@ func validateCredentialClaims(token jwt.Token) error {
 			if !isObject {
 				continue
 			}
-			if id, present := subject["id"]; present && id != sub {
+			if id, present := property(subject, "id"); present && id != sub {
 				return fmt.Errorf("JWT 'sub' claim (%s) does not match credentialSubject.id (%v)", sub, id)
 			}
 		}
 	}
 	if iss, ok := token.Issuer(); ok {
-		if issuer, present := inner["issuer"]; present {
+		if issuer, present := property(inner, "issuer"); present {
 			if issuer != iss {
 				return fmt.Errorf("JWT 'iss' claim (%s) does not match issuer (%v)", iss, issuer)
 			}
@@ -133,7 +165,7 @@ func validateIDClaim(token jwt.Token, inner map[string]any) error {
 	if !ok {
 		return nil
 	}
-	if id, present := inner["id"]; present && id != jti {
+	if id, present := property(inner, "id"); present && id != jti {
 		return fmt.Errorf("JWT 'jti' claim (%s) does not match id (%v)", jti, id)
 	}
 	return nil
@@ -141,21 +173,21 @@ func validateIDClaim(token jwt.Token, inner map[string]any) error {
 
 // validateDateClaim checks that a JWT date claim and a date property of the inner object, if both present, denote
 // the same second.
-func validateDateClaim(claim string, claimValue time.Time, property string, inner map[string]any) error {
-	value, present := inner[property]
+func validateDateClaim(claim string, claimValue time.Time, name string, inner map[string]any) error {
+	value, present := property(inner, name)
 	if !present {
 		return nil
 	}
 	str, isString := value.(string)
 	if !isString {
-		return fmt.Errorf("%s must be a string", property)
+		return fmt.Errorf("%s must be a string", name)
 	}
 	date, err := time.Parse(time.RFC3339, str)
 	if err != nil {
-		return fmt.Errorf("invalid %s: %w", property, err)
+		return fmt.Errorf("invalid %s: %w", name, err)
 	}
 	if date.Unix() != claimValue.Unix() {
-		return fmt.Errorf("JWT '%s' claim (%s) does not match %s (%s)", claim, claimValue.UTC().Format(time.RFC3339), property, str)
+		return fmt.Errorf("JWT '%s' claim (%s) does not match %s (%s)", claim, claimValue.UTC().Format(time.RFC3339), name, str)
 	}
 	return nil
 }
@@ -165,28 +197,47 @@ func validateDateClaim(claim string, claimValue time.Time, property string, inne
 //   - the required properties are present: the VC context and the VerifiablePresentation type,
 //   - for JWT presentations, the JWT claims don't conflict with the properties of the 'vp' claim:
 //     'iss' with holder and 'jti' with id,
+//   - the presentation is valid at the current time, or the time given with WithValidAt: the 'nbf' and 'exp' claims of
+//     a JWT presentation, and the 'created' and 'expires' dates of its proofs (proofs are not verified),
 //   - each credential is valid according to VerifiableCredential.Validate, with the same options.
+//
+// Properties and claims that are null are treated as absent.
 func (vp VerifiablePresentation) Validate(opts ...ValidationOption) error {
-	if err := vp.validate(); err != nil {
+	options := newValidationOptions(opts)
+	if err := vp.validate(options); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidPresentation, err)
 	}
 	for i, credential := range vp.VerifiableCredential {
-		if err := credential.Validate(opts...); err != nil {
+		if err := credential.validate(options); err != nil {
+			err = fmt.Errorf("%w: %w", ErrInvalidCredential, err)
 			return fmt.Errorf("%w: verifiableCredential[%d]: %w", ErrInvalidPresentation, i, err)
 		}
 	}
 	return nil
 }
 
-func (vp VerifiablePresentation) validate() error {
+func (vp VerifiablePresentation) validate(options validationOptions) error {
 	if !vp.ContainsContext(VCContextV1URI()) {
 		return fmt.Errorf("@context must contain %s", VCContextV1URI())
 	}
 	if !vp.IsType(VerifiablePresentationTypeV1URI()) {
 		return fmt.Errorf("type must contain %s", VerifiablePresentationType)
 	}
+	proofs, err := vp.Proofs()
+	if err != nil {
+		return fmt.Errorf("invalid proof: %w", err)
+	}
+	if err := validateProofDates(proofs, options); err != nil {
+		return err
+	}
 	if vp.token == nil {
 		return nil
+	}
+	if nbf, ok := vp.token.NotBefore(); ok && options.validAt.Add(options.skew).Before(nbf) {
+		return errors.New("not valid at the given time")
+	}
+	if exp, ok := vp.token.Expiration(); ok && options.validAt.Add(-options.skew).After(exp) {
+		return errors.New("not valid at the given time")
 	}
 	var inner map[string]any
 	if err := vp.token.Get("vp", &inner); err != nil {
@@ -194,7 +245,7 @@ func (vp VerifiablePresentation) validate() error {
 		return nil
 	}
 	if iss, ok := vp.token.Issuer(); ok {
-		if holder, present := inner["holder"]; present {
+		if holder, present := property(inner, "holder"); present {
 			if holder != iss {
 				return fmt.Errorf("JWT 'iss' claim (%s) does not match holder (%v)", iss, holder)
 			}
