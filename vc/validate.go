@@ -31,7 +31,8 @@ func newValidationOptions(opts []ValidationOption) validationOptions {
 }
 
 // WithValidAt sets the time at which the credential or presentation must be valid, and the allowed clock skew.
-// Without this option, validation uses the current time and no clock skew.
+// Without this option, validation uses the current time and no clock skew. Data from another party can be rejected
+// then, e.g. when the issuer's clock runs slightly ahead, so pass a skew when validating such data.
 func WithValidAt(t time.Time, skew time.Duration) ValidationOption {
 	return func(options *validationOptions) {
 		options.validAt = t
@@ -53,6 +54,8 @@ func WithValidAt(t time.Time, skew time.Duration) ValidationOption {
 //     Data Integrity / Linked Data proofs). Proofs are not verified.
 //
 // Properties and claims that are null are treated as absent.
+//
+// Use WithValidAt(time.Now(), skew) when validating data from another party, to allow for clock differences.
 func (vc VerifiableCredential) Validate(opts ...ValidationOption) error {
 	if err := vc.validate(newValidationOptions(opts)); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidCredential, err)
@@ -204,6 +207,8 @@ func validateDateClaim(claim string, claimValue time.Time, name string, inner ma
 //   - each credential is valid according to VerifiableCredential.Validate, with the same options.
 //
 // Properties and claims that are null are treated as absent.
+//
+// Use WithValidAt(time.Now(), skew) when validating data from another party, to allow for clock differences.
 func (vp VerifiablePresentation) Validate(opts ...ValidationOption) error {
 	options := newValidationOptions(opts)
 	if err := vp.validate(options); err != nil {
