@@ -30,6 +30,11 @@ func ParseDocument(raw string) (*Document, error) {
 		return nil, err
 	}
 	d := Document(doc)
+	for _, method := range d.VerificationMethod {
+		if method == nil {
+			return nil, errors.New("verificationMethod must not contain null")
+		}
+	}
 
 	const errMsg = "unable to resolve all '%s' references: %w"
 	if err = resolveVerificationRelationships(doc.ID, d.Authentication, d.VerificationMethod); err != nil {
@@ -382,7 +387,10 @@ func (v VerificationMethod) PublicKey() (crypto.PublicKey, error) {
 		} else {
 			return nil, errors.New("expected either publicKeyMultibase or publicKeyBase58 to be set")
 		}
-		return ed25519.PublicKey(keyBytes), err
+		if len(keyBytes) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("invalid Ed25519 public key length: %d", len(keyBytes))
+		}
+		return ed25519.PublicKey(keyBytes), nil
 	case ssi.ECDSASECP256K1VerificationKey2019:
 		if v.PublicKeyJwk == nil {
 			return nil, errors.New("missing publicKeyJwk")
@@ -392,6 +400,9 @@ func (v VerificationMethod) PublicKey() (crypto.PublicKey, error) {
 		keyAsJWK, err := v.JWK()
 		if err != nil {
 			return nil, err
+		}
+		if keyAsJWK == nil {
+			return nil, errors.New("missing publicKeyJwk")
 		}
 		err = jwk.Export(keyAsJWK, &pubKey)
 		if err != nil {
@@ -410,6 +421,9 @@ type VerificationRelationship struct {
 
 func (v VerificationRelationship) MarshalJSON() ([]byte, error) {
 	if v.reference.Empty() {
+		if v.VerificationMethod == nil {
+			return nil, errors.New("verification relationship has no reference or verification method")
+		}
 		return json.Marshal(*v.VerificationMethod)
 	} else {
 		return json.Marshal(v.reference)
@@ -449,6 +463,9 @@ func parseKeyID(b []byte) (*DIDURL, error) {
 	// - Fully qualified, includes the DID of the key controller, e.g.: did:example:123456789abcdefghi#key-1
 	// - Relative, only includes the key ID, e.g.: #key-1
 	if strings.HasPrefix(keyIDString, "#") {
+		if len(keyIDString) == 1 {
+			return nil, errors.New("empty key ID")
+		}
 		return &DIDURL{Fragment: keyIDString[1:]}, nil
 	}
 	return ParseDIDURL(keyIDString)
@@ -502,6 +519,9 @@ func (v *VerificationMethod) UnmarshalJSON(bytes []byte) error {
 func resolveVerificationRelationships(baseURI DID, relationships []VerificationRelationship, methods []*VerificationMethod) error {
 	for i, relationship := range relationships {
 		if relationship.reference.Empty() {
+			if relationship.VerificationMethod == nil {
+				return errors.New("verification relationship has no reference or verification method")
+			}
 			continue
 		}
 		ref := relativeURLToAbsoluteURL(baseURI, relationship.reference)
