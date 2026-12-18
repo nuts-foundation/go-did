@@ -52,7 +52,8 @@ var errCredentialSubjectWithoutID = errors.New("credential subjects have no ID")
 // ParseVerifiableCredential parses a Verifiable Credential from a string, which can be either in JSON-LD or JWT format.
 // JWTs are parsed according to https://www.w3.org/TR/2022/REC-vc-data-model-20220303/#jwt-decoding
 // If the format is JWT, the parsed token can be retrieved using JWT().
-// Note that it does not do any signature checking.
+// Note that it does not do any signature checking, and it does not validate the content of the credential (e.g.
+// required properties, conflicting JWT claims, validity period). Use Validate() for that.
 func ParseVerifiableCredential(raw string) (*VerifiableCredential, error) {
 	raw = strings.TrimSpace(raw)
 	if strings.HasPrefix(raw, "{") {
